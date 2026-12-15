@@ -125,7 +125,7 @@ impl PublicKey {
             let cb = (x3 + z3) * b;
             x3 = (da + cb).square();
             z3 = x1 * ((da - cb).square());
-            z2 = e * (bb + (e.mul32(121666)));
+            z2 = e * (bb + e.mul121666());
             if pos == 0 {
                 break;
             }

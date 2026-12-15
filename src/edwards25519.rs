@@ -142,7 +142,7 @@ impl GeP2 {
         let b = self.z.square_and_double();
         let a = self.x + self.y;
         let aa = a.square();
-        let y3 = yy + xx;
+        let y3 = (yy + xx).carry();
         let z3 = yy - xx;
         let x3 = aa - y3;
         let t3 = b - z3;
