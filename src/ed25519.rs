@@ -165,7 +165,7 @@ pub struct Signature([u8; Signature::BYTES]);
 
 impl fmt::Debug for Signature {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_fmt(format_args!("{:x?}", &self.0))
+        f.write_fmt(format_args!("{:x?}", self.0))
     }
 }
 
@@ -310,7 +310,7 @@ impl SigningState {
         let r = ge_scalarmult_base(&nonce[0..32]).to_bytes();
 
         let mut st = sha512::Hash::new();
-        st.update(&r);
+        st.update(r);
         st.update(pk_);
 
         SigningState {
