@@ -294,6 +294,8 @@ pub struct SigningState {
     az: [u8; 64],
     nonce: [u8; 64],
     r: [u8; 32],
+    pk: PublicKey,
+    signed: bool,
 }
 
 impl Drop for SigningState {
@@ -304,29 +306,42 @@ impl Drop for SigningState {
 }
 
 impl SigningState {
-    fn new(mut nonce: [u8; 64], az: [u8; 64], pk_: &[u8]) -> Self {
+    fn new(mut nonce: [u8; 64], az: [u8; 64], pk: PublicKey) -> Self {
         sc_reduce(&mut nonce);
         let r = ge_scalarmult_base(&nonce[0..32]).to_bytes();
 
         let mut st = sha512::Hash::new();
         st.update(r);
-        st.update(pk_);
+        st.update(&pk[..]);
 
         SigningState {
             hasher: st,
             nonce,
             az,
             r,
+            pk,
+            signed: false,
         }
     }
 
     /// Appends data to the message being signed.
+    ///
+    /// After `sign()`, this starts a new message that begins with the previous signature.
     pub fn absorb(&mut self, chunk: impl AsRef<[u8]>) {
+        if self.signed {
+            let previous_signature = self.sign();
+            let mut st = sha512::Hash::new();
+            st.update(self.nonce);
+            st.update(self.az);
+            st.update(previous_signature);
+            *self = SigningState::new(st.finalize(), self.az, self.pk);
+            self.hasher.update(previous_signature);
+        }
         self.hasher.update(chunk)
     }
 
     /// Computes the signature and return it.
-    pub fn sign(&self) -> Signature {
+    pub fn sign(&mut self) -> Signature {
         let mut signature: [u8; 64] = [0; 64];
         signature[0..32].copy_from_slice(&self.r);
         let mut hram = self.hasher.finalize();
@@ -337,16 +352,17 @@ impl SigningState {
             &self.az[0..32],
             &self.nonce[0..32],
         );
+        self.signed = true;
         Signature(signature)
     }
 }
 
 impl SecretKey {
     /// Sign a multi-part message (streaming API).
-    /// It is critical to use a different value for `noise` for each message signed with a given key.
+    ///
+    /// Use a different `noise` for every call, or the secret key can leak.
     pub fn sign_incremental(&self, noise: Noise) -> SigningState {
         let seed = &self[0..32];
-        let pk = &self[32..64];
         let az: [u8; 64] = {
             let mut hash_output = sha512::Hash::hash(seed);
             hash_output[0] &= 248;
@@ -363,7 +379,7 @@ impl SecretKey {
         st.update(noise.as_ref());
         st.update(seed);
         let nonce = st.finalize();
-        SigningState::new(nonce, az, pk)
+        SigningState::new(nonce, az, self.public_key())
     }
 
     /// Computes a signature for the message `message` using the secret key.
@@ -372,7 +388,7 @@ impl SecretKey {
     pub fn sign(&self, message: impl AsRef<[u8]>, noise: Option<Noise>) -> Signature {
         let message = message.as_ref();
         let seed = &self[0..32];
-        let pk = &self[32..64];
+        let pk = self.public_key();
         let az: [u8; 64] = {
             let mut hash_output = sha512::Hash::hash(seed);
             hash_output[0] &= 248;
@@ -397,9 +413,7 @@ impl SecretKey {
 
         #[cfg(feature = "self-verify")]
         {
-            PublicKey::from_slice(pk)
-                .expect("Key length changed")
-                .verify(message, &signature)
+            pk.verify(message, &signature)
                 .expect("Newly created signature cannot be verified");
         }
 
@@ -953,25 +967,25 @@ fn test_blind_ed25519() {
         None).unwrap(), signature.as_ref());
 }
 
-#[cfg(feature = "random")]
 #[test]
 fn test_streaming() {
-    let kp = KeyPair::generate();
+    let kp = KeyPair::from_seed([42u8; 32].into());
+    let mut signer = kp.sk.sign_incremental(Noise::new([0u8; 16]));
+    let mut previous = b"".to_vec();
+    for _ in 0..2 {
+        signer.absorb("mes");
+        signer.absorb("sage");
+        let signature = signer.sign();
+        assert_eq!(signature, signer.sign());
+        assert!(!previous.starts_with(&signature[..32]), "nonce reuse");
 
-    let msg1 = "mes";
-    let msg2 = "sage";
-    let mut st = kp.sk.sign_incremental(Noise::default());
-    st.absorb(msg1);
-    st.absorb(msg2);
-    let signature = st.sign();
-    assert_eq!(signature, st.sign());
-
-    let msg1 = "mess";
-    let msg2 = "age";
-    let mut st = kp.pk.verify_incremental(&signature).unwrap();
-    st.absorb(msg1);
-    st.absorb(msg2);
-    assert!(st.verify().is_ok());
+        let mut verifier = kp.pk.verify_incremental(&signature).unwrap();
+        verifier.absorb(&previous);
+        verifier.absorb("mess");
+        verifier.absorb("age");
+        verifier.verify().unwrap();
+        previous = signature.to_vec();
+    }
 }
 
 #[test]

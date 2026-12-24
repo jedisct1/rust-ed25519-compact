@@ -78,6 +78,10 @@ st.absorb("age");
 st.verify()?;
 ```
 
+You can keep using a signing state after `sign()`. The next `absorb()` starts a new message that begins with the previous signature.
+
+To verify that message, absorb the previous signature first, then the new data.
+
 ## Cargo features
 
 * `self-verify`: after having computed a new signature, verify that is it valid. This is slower, but improves resilience against fault attacks. It is enabled by default on WebAssembly targets.
